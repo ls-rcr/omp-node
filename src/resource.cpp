@@ -8,6 +8,16 @@
 
 #include "bootstrap.hpp"
 
+namespace
+{
+long long DurationMs(const std::chrono::steady_clock::time_point& start)
+{
+	return std::chrono::duration_cast<std::chrono::milliseconds>(
+			   std::chrono::steady_clock::now() - start)
+		.count();
+}
+}
+
 static void ResourceLoaded(const v8::FunctionCallbackInfo<v8::Value>& info)
 {
 	Impl::String resourceName;
@@ -163,6 +173,14 @@ bool Resource::Start()
 	inspectorConfigObj->Set(_context, v8::String::NewFromUtf8(isolate, "port").ToLocalChecked(), v8::Int32::New(isolate, inspectorConfig.port));
 	inspectorConfigObj->Set(_context, v8::String::NewFromUtf8(isolate, "wait").ToLocalChecked(), v8::Boolean::New(isolate, inspectorConfig.wait));
 
+	auto hitchLogConfig = Runtime::Instance().GetHitchLogConfig();
+	v8::Local<v8::Object> hitchLogConfigObj = v8::Object::New(isolate);
+	hitchLogConfigObj->Set(_context, v8::String::NewFromUtf8(isolate, "enabled").ToLocalChecked(), v8::Boolean::New(isolate, hitchLogConfig.enabled));
+	hitchLogConfigObj->Set(_context, v8::String::NewFromUtf8(isolate, "tickWarnMs").ToLocalChecked(), v8::Int32::New(isolate, hitchLogConfig.tickWarnMs));
+	hitchLogConfigObj->Set(_context, v8::String::NewFromUtf8(isolate, "promiseWarnMs").ToLocalChecked(), v8::Int32::New(isolate, hitchLogConfig.promiseWarnMs));
+	hitchLogConfigObj->Set(_context, v8::String::NewFromUtf8(isolate, "listenerWarnMs").ToLocalChecked(), v8::Int32::New(isolate, hitchLogConfig.listenerWarnMs));
+	hitchLogConfigObj->Set(_context, v8::String::NewFromUtf8(isolate, "repeatMs").ToLocalChecked(), v8::Int32::New(isolate, hitchLogConfig.repeatMs));
+
 	v8::Local<v8::Object> internalOmpObj = v8::Object::New(isolate);
 	for (auto group : APIManager::Instance().apiContainer)
 	{
@@ -190,6 +208,7 @@ bool Resource::Start()
 
 	_context->Global()->Set(_context, v8::String::NewFromUtf8(isolate, "__internal_resource").ToLocalChecked(), resourceObj);
 	_context->Global()->Set(_context, v8::String::NewFromUtf8(isolate, "__internal_inspectorConfig").ToLocalChecked(), inspectorConfigObj);
+	_context->Global()->Set(_context, v8::String::NewFromUtf8(isolate, "__internal_hitchLogConfig").ToLocalChecked(), hitchLogConfigObj);
 	_context->Global()->Set(_context, v8::String::NewFromUtf8(isolate, "__internal_resourceLoaded").ToLocalChecked(), v8::Function::New(_context, &ResourceLoaded).ToLocalChecked());
 	_context->Global()->Set(_context, v8::String::NewFromUtf8(isolate, "__internal_ompLogBridge").ToLocalChecked(), v8::Function::New(_context, &OmpLogBridge).ToLocalChecked());
 	_context->Global()->Set(_context, v8::String::NewFromUtf8(isolate, "__internal_setEventHandlerFunction").ToLocalChecked(), v8::Function::New(_context, &SetEventHandlerFunction_).ToLocalChecked());
@@ -261,10 +280,21 @@ void Resource::Tick()
 	node::CallbackScope callbackScope(isolate, asyncResource.Get(isolate), asyncContext);
 
 	// Force microtask processing before and after UV loop
+	const auto microtasksBeforeStart = std::chrono::steady_clock::now();
 	isolate->PerformMicrotaskCheckpoint();
+	runtime->RecordHitchSample("__resource_microtasks_before:" + resource.name, microtasksBeforeStart, false);
+
+	const auto drainStart = std::chrono::steady_clock::now();
 	runtime->GetPlatform()->DrainTasks(isolate);
+	runtime->RecordHitchSample("__resource_platform_tasks:" + resource.name, drainStart, false);
+
+	const auto uvStart = std::chrono::steady_clock::now();
 	uv_run(uvLoop, UV_RUN_NOWAIT);
+	runtime->RecordHitchSample("__resource_uv_loop:" + resource.name, uvStart, false);
+
+	const auto microtasksAfterStart = std::chrono::steady_clock::now();
 	isolate->PerformMicrotaskCheckpoint();
+	runtime->RecordHitchSample("__resource_microtasks_after:" + resource.name, microtasksAfterStart, false);
 }
 
 void Resource::CallOmpNodeLibraryInitializer()
@@ -320,6 +350,131 @@ void Resource::TickRuntimeAndCurrentResource()
 {
 	Runtime::Instance().Tick();
 	Tick();
+}
+
+void Resource::LogSlowEventCall(
+	const Impl::String& name,
+	long long callDurationMs,
+	int argCount)
+{
+	const auto hitchLogConfig = Runtime::Instance().GetHitchLogConfig();
+	if (!hitchLogConfig.enabled ||
+		callDurationMs < hitchLogConfig.listenerWarnMs ||
+		!runtime->GetCore())
+	{
+		return;
+	}
+
+	if (argCount >= 0)
+	{
+		runtime->GetCore()->logLn(
+			LogLevel::Warning,
+			"[omp-node][event-call-slow] resource=%s event=%s call_ms=%lld args=%d",
+			resource.name.c_str(),
+			name.c_str(),
+			callDurationMs,
+			argCount);
+	}
+	else
+	{
+		runtime->GetCore()->logLn(
+			LogLevel::Warning,
+			"[omp-node][event-call-slow] resource=%s event=%s call_ms=%lld",
+			resource.name.c_str(),
+			name.c_str(),
+			callDurationMs);
+	}
+}
+
+bool Resource::WaitForPromise(
+	const Impl::String& name,
+	v8::Local<v8::Promise> promise,
+	bool returnFalseOnFalseResult)
+{
+	const auto hitchLogConfig = Runtime::Instance().GetHitchLogConfig();
+	const auto start = std::chrono::steady_clock::now();
+	long long lastLogMs = -1;
+	int loopCount = 0;
+	const int maxLoops = 50000;
+
+	while (true)
+	{
+		v8::Promise::PromiseState state = promise->State();
+		if (state == v8::Promise::PromiseState::kPending)
+		{
+			loopCount++;
+			if (loopCount > maxLoops)
+			{
+				if (runtime->GetCore())
+				{
+					runtime->GetCore()->logLn(
+						LogLevel::Warning,
+						"[omp-node][promise-timeout] resource=%s event=%s waited_ms=%lld loops=%d",
+						resource.name.c_str(),
+						name.c_str(),
+						DurationMs(start),
+						loopCount);
+				}
+				return true;
+			}
+
+			const long long waitedMs = DurationMs(start);
+			if (hitchLogConfig.enabled &&
+				waitedMs >= hitchLogConfig.promiseWarnMs &&
+				(lastLogMs < 0 || waitedMs - lastLogMs >= hitchLogConfig.repeatMs) &&
+				runtime->GetCore())
+			{
+				lastLogMs = waitedMs;
+				runtime->GetCore()->logLn(
+					LogLevel::Warning,
+					"[omp-node][promise-pending] resource=%s event=%s waited_ms=%lld loops=%d",
+					resource.name.c_str(),
+					name.c_str(),
+					waitedMs,
+					loopCount);
+			}
+
+			TickRuntimeAndCurrentResource();
+		}
+		else if (state == v8::Promise::PromiseState::kFulfilled)
+		{
+			const long long waitedMs = DurationMs(start);
+			if (hitchLogConfig.enabled &&
+				waitedMs >= hitchLogConfig.promiseWarnMs &&
+				runtime->GetCore())
+			{
+				runtime->GetCore()->logLn(
+					LogLevel::Warning,
+					"[omp-node][promise-resolved] resource=%s event=%s waited_ms=%lld loops=%d",
+					resource.name.c_str(),
+					name.c_str(),
+					waitedMs,
+					loopCount);
+			}
+
+			v8::Local<v8::Value> value = promise->Result();
+			if (returnFalseOnFalseResult && value->IsFalse())
+			{
+				return false;
+			}
+
+			return true;
+		}
+		else if (state == v8::Promise::PromiseState::kRejected)
+		{
+			if (hitchLogConfig.enabled && runtime->GetCore())
+			{
+				runtime->GetCore()->logLn(
+					LogLevel::Warning,
+					"[omp-node][promise-rejected] resource=%s event=%s waited_ms=%lld loops=%d",
+					resource.name.c_str(),
+					name.c_str(),
+					DurationMs(start),
+					loopCount);
+			}
+			return true;
+		}
+	}
 }
 
 bool Resource::DispatchEvent(const Impl::String& name, bool waitForPromise, OmpNodeEventBadRet badRet, const OmpNodeEventArgList& argList)
@@ -381,7 +536,10 @@ bool Resource::DispatchEvent(const Impl::String& name, bool waitForPromise, OmpN
 		}
 	}
 
+	const auto callStart = std::chrono::steady_clock::now();
 	auto retn = handler->Call(context.Get(isolate), v8::Undefined(isolate), args_.size(), args_.data());
+	const long long callDurationMs = DurationMs(callStart);
+	LogSlowEventCall(name, callDurationMs, argList.size);
 	if (retn.IsEmpty())
 	{
 		return true;
@@ -391,32 +549,7 @@ bool Resource::DispatchEvent(const Impl::String& name, bool waitForPromise, OmpN
 		auto returnValue = retn.ToLocalChecked();
 		if (waitForPromise && returnValue->IsPromise())
 		{
-			v8::Local<v8::Promise> promise = returnValue.As<v8::Promise>();
-			while (true)
-			{
-				v8::Promise::PromiseState state = promise->State();
-				if (state == v8::Promise::PromiseState::kPending)
-				{
-					Runtime::Instance().Tick();
-					// Run event loop
-					Tick();
-				}
-				else if (state == v8::Promise::PromiseState::kFulfilled)
-				{
-					v8::Local<v8::Value> value = promise->Result();
-					if (value->IsFalse())
-					{
-						return false;
-					}
-
-					return true;
-				}
-				else if (state == v8::Promise::PromiseState::kRejected)
-				{
-					// TODO: Do something about rejection in here
-					return true;
-				}
-			}
+			return WaitForPromise(name, returnValue.As<v8::Promise>());
 		}
 
 		return returnValue->BooleanValue(isolate);

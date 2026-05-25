@@ -65,22 +65,22 @@ public:
 
 	void onPoolEntryDestroyed(IObject& object) override
 	{
-		Runtime::Instance().DispatchEvents("objectPoolEntryDestroy", false, OmpNodeEventBadRet::None, object.getID());
+		(void)object;
 	}
 
 	void onPoolEntryCreated(IObject& object) override
 	{
-		Runtime::Instance().DispatchEvents("objectPoolEntryCreate", false, OmpNodeEventBadRet::None, object.getID());
+		(void)object;
 	}
 
 	void onPoolEntryDestroyed(ITextDraw& textdraw) override
 	{
-		Runtime::Instance().DispatchEvents("textdrawPoolEntryDestroy", false, OmpNodeEventBadRet::None, textdraw.getID());
+		(void)textdraw;
 	}
 
 	void onPoolEntryCreated(ITextDraw& textdraw) override
 	{
-		Runtime::Instance().DispatchEvents("textdrawPoolEntryCreate", false, OmpNodeEventBadRet::None, textdraw.getID());
+		(void)textdraw;
 	}
 
 	void onPoolEntryDestroyed(IPickup& pickup) override
@@ -105,12 +105,12 @@ public:
 
 	void onPoolEntryDestroyed(ITextLabel& textlabel) override
 	{
-		Runtime::Instance().DispatchEvents("textlabelPoolEntryDestroy", false, OmpNodeEventBadRet::None, textlabel.getID());
+		(void)textlabel;
 	}
 
 	void onPoolEntryCreated(ITextLabel& textlabel) override
 	{
-		Runtime::Instance().DispatchEvents("textlabelPoolEntryCreate", false, OmpNodeEventBadRet::None, textlabel.getID());
+		(void)textlabel;
 	}
 
 	void onPoolEntryDestroyed(IActor& actor) override
@@ -182,12 +182,10 @@ public:
 
 	void onPoolEntryDestroyed(IPlayerObject& playerObject) override
 	{
-		Runtime::Instance().DispatchEvents("playerObjectPoolEntryDestroy", false, OmpNodeEventBadRet::None, player_->getID(), playerObject.getID());
 	}
 
 	void onPoolEntryCreated(IPlayerObject& playerObject) override
 	{
-		Runtime::Instance().DispatchEvents("playerObjectPoolEntryCreate", false, OmpNodeEventBadRet::None, player_->getID(), playerObject.getID());
 	}
 
 	void RemovePlayerEvents()
@@ -251,12 +249,10 @@ public:
 
 	void onPoolEntryDestroyed(IPlayerTextLabel& playerTextLabel) override
 	{
-		Runtime::Instance().DispatchEvents("playerTextLabelPoolEntryDestroy", false, OmpNodeEventBadRet::None, player_->getID(), playerTextLabel.getID());
 	}
 
 	void onPoolEntryCreated(IPlayerTextLabel& playerTextLabel) override
 	{
-		Runtime::Instance().DispatchEvents("playerTextLabelPoolEntryCreate", false, OmpNodeEventBadRet::None, player_->getID(), playerTextLabel.getID());
 	}
 
 	void RemovePlayerEvents()
@@ -320,12 +316,10 @@ public:
 
 	void onPoolEntryDestroyed(IPlayerTextDraw& playerTextDraw) override
 	{
-		Runtime::Instance().DispatchEvents("playerTextDrawPoolEntryDestroy", false, OmpNodeEventBadRet::None, player_->getID(), playerTextDraw.getID());
 	}
 
 	void onPoolEntryCreated(IPlayerTextDraw& playerTextDraw) override
 	{
-		Runtime::Instance().DispatchEvents("playerTextDrawPoolEntryCreate", false, OmpNodeEventBadRet::None, player_->getID(), playerTextDraw.getID());
 	}
 
 	void RemovePlayerEvents()
@@ -386,12 +380,9 @@ public:
 		}
 
 		ADD_POOL_EVENT(actors);
-		ADD_POOL_EVENT(objects);
 		ADD_POOL_EVENT(pickups);
-		ADD_POOL_EVENT(textlabels);
 		ADD_POOL_EVENT(vehicles);
 		ADD_POOL_EVENT(menus);
-		ADD_POOL_EVENT(textdraws);
 		ADD_POOL_EVENT(gangzones);
 		ADD_POOL_EVENT(npcs);
 	}

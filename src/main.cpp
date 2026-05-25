@@ -4,8 +4,126 @@
 #include "runtime.hpp"
 #include "./api/Impl.hpp"
 #include "./api/Pools.hpp"
+#include <Server/Components/Pawn/Impl/pawn_impl.hpp>
 
-class OmpNodeComponent final : public IOmpNodeComponent, public CoreEventHandler
+static cell AMX_NATIVE_CALL native_Node_FireEvent(AMX* amx, const cell* params)
+{
+    // Pawn signature: native Node_FireEvent(const name[], const data[] = "");
+    int numArgs = params[0] / sizeof(cell);
+    if (numArgs < 1)
+        return 0;
+
+    char* name = nullptr;
+    amx_StrParam(amx, params[1], name);
+    if (!name)
+        return 0;
+
+    char emptyStr[] = "";
+    char* data = emptyStr;
+    if (numArgs >= 2)
+        amx_StrParam(amx, params[2], data);
+    if (!data)
+        data = emptyStr;
+
+    // Fires the event to all running JS resources
+    OMPNODE_CallEvent(StringView(name), OmpNodeEventBadRet::None, Impl::String(data));
+    return 1;
+}
+
+static cell AMX_NATIVE_CALL native_Node_DispatchEvent(AMX* amx, const cell* params)
+{
+    // Pawn signature: native Node_DispatchEvent(const name[], const format[] = "", ...);
+    // format specifiers: 'i'/'d' = int, 'f' = float, 's' = string, 'b' = bool
+    int numArgs = params[0] / sizeof(cell);
+    if (numArgs < 1)
+        return 0;
+
+    char* name = nullptr;
+    amx_StrParam(amx, params[1], name);
+    if (!name)
+        return 0;
+
+    Impl::DynamicArray<OmpNodeEventArg> args;
+
+    if (numArgs >= 2)
+    {
+        char* format = nullptr;
+        amx_StrParam(amx, params[2], format);
+
+        if (format)
+        {
+            int fmtLen = (int)strlen(format);
+            for (int i = 0; i < fmtLen; i++)
+            {
+                int paramIdx = 3 + i;
+                if (paramIdx > numArgs)
+                    break;
+
+                cell* addr = nullptr;
+                amx_GetAddr(amx, params[paramIdx], &addr);
+                if (!addr)
+                    continue;
+
+                switch (format[i])
+                {
+                case 'i':
+                case 'd':
+                    args.push_back({ int32_t(*addr), OmpNodeEventArgType::Int32 });
+                    break;
+                case 'f':
+                    args.push_back({ amx_ctof(*addr), OmpNodeEventArgType::Float });
+                    break;
+                case 'b':
+                    args.push_back({ bool(*addr != 0), OmpNodeEventArgType::Bool });
+                    break;
+                case 's':
+                {
+                    char* str = nullptr;
+                    amx_StrParam(amx, params[paramIdx], str);
+                    args.push_back({ Impl::String(str ? str : ""), OmpNodeEventArgType::String });
+                    break;
+                }
+                default:
+                    break;
+                }
+            }
+        }
+    }
+
+    if (strcmp(name, "playerSpawn") == 0 && args.size() == 1 && args[0].type == OmpNodeEventArgType::Int32)
+    {
+        int playerId = std::get<int>(args[0].value);
+        IPlayer* player = Runtime::Instance().GetCore()->getPlayers().get(playerId);
+        if (player)
+        {
+            Runtime::Instance().DispatchEvents("playerSpawn", true, OmpNodeEventBadRet::None, uintptr_t(player));
+        }
+        return 1;
+    }
+
+    if (strcmp(name, "playerDeath") == 0 && args.size() == 3
+        && args[0].type == OmpNodeEventArgType::Int32
+        && args[1].type == OmpNodeEventArgType::Int32
+        && args[2].type == OmpNodeEventArgType::Int32)
+    {
+        int playerId = std::get<int>(args[0].value);
+        int killerId = std::get<int>(args[1].value);
+        int reason   = std::get<int>(args[2].value);
+        IPlayer* player = Runtime::Instance().GetCore()->getPlayers().get(playerId);
+        IPlayer* killer = Runtime::Instance().GetCore()->getPlayers().get(killerId);
+        if (player)
+        {
+            Runtime::Instance().DispatchEvents("playerDeath", true, OmpNodeEventBadRet::None, uintptr_t(player), uintptr_t(killer), reason);
+        }
+        return 1;
+    }
+
+    OmpNodeEventArgList list = { args.size(), args.data() };
+    Runtime::Instance().DispatchEvents(Impl::String(name), false, OmpNodeEventBadRet::None, list);
+    return 1;
+}
+
+class OmpNodeComponent final : public IOmpNodeComponent, public CoreEventHandler, public PawnEventHandler
 {
 	StringView componentName() const override
 	{
@@ -28,11 +146,28 @@ class OmpNodeComponent final : public IOmpNodeComponent, public CoreEventHandler
 
 		core->getEventDispatcher().addEventHandler(this);
 
+
 		c->printLn("OmpNode component loaded");
 	}
 
+	void onAmxLoad(IPawnScript& script) override
+    {
+        script.Register("Node_FireEvent", native_Node_FireEvent);
+        script.Register("Node_DispatchEvent", native_Node_DispatchEvent);
+    }
+
+    void onAmxUnload(IPawnScript& script) override {}
+
 	void onInit(IComponentList* components) override
 	{
+		pawnComponent_ = components->queryComponent<IPawnComponent>();
+		if (pawnComponent_)
+		{
+			setAmxFunctions(pawnComponent_->getAmxFunctions());
+			pawnComponent_->getEventDispatcher().addEventHandler(this);
+			Runtime::Instance().SetPawnComponent(pawnComponent_);
+		}
+
 		NodeOmpPool::Instance().Init(core, components);
 		NodeOmpPool::Instance().AddPoolEvents();
 	}
@@ -49,6 +184,13 @@ class OmpNodeComponent final : public IOmpNodeComponent, public CoreEventHandler
 			config.setInt("node.inspector.port", 9229);
 			config.setString("node.inspector.host", "127.0.0.1");
 			config.setBool("node.inspector.wait", false);
+
+			// hitch logging
+			config.setBool("node.hitch_log.enable", false);
+			config.setInt("node.hitch_log.tick_warn_ms", 5);
+			config.setInt("node.hitch_log.promise_warn_ms", 100);
+			config.setInt("node.hitch_log.listener_warn_ms", 50);
+			config.setInt("node.hitch_log.repeat_ms", 100);
 		}
 		else
 		{
@@ -81,6 +223,31 @@ class OmpNodeComponent final : public IOmpNodeComponent, public CoreEventHandler
 			{
 				config.setBool("node.inspector.wait", false);
 			}
+
+			if (config.getType("node.hitch_log.enable") == ConfigOptionType_None)
+			{
+				config.setBool("node.hitch_log.enable", false);
+			}
+
+			if (config.getType("node.hitch_log.tick_warn_ms") == ConfigOptionType_None)
+			{
+				config.setInt("node.hitch_log.tick_warn_ms", 5);
+			}
+
+			if (config.getType("node.hitch_log.promise_warn_ms") == ConfigOptionType_None)
+			{
+				config.setInt("node.hitch_log.promise_warn_ms", 100);
+			}
+
+			if (config.getType("node.hitch_log.listener_warn_ms") == ConfigOptionType_None)
+			{
+				config.setInt("node.hitch_log.listener_warn_ms", 50);
+			}
+
+			if (config.getType("node.hitch_log.repeat_ms") == ConfigOptionType_None)
+			{
+				config.setInt("node.hitch_log.repeat_ms", 100);
+			}
 		}
 	}
 
@@ -95,11 +262,18 @@ class OmpNodeComponent final : public IOmpNodeComponent, public CoreEventHandler
 
 	void onTick(Microseconds elapsed, TimePoint now) override
 	{
+		runtime->BeginServerTick();
+
+		const auto runtimeTickStart = std::chrono::steady_clock::now();
 		runtime->Tick();
+		runtime->RecordHitchSample("__node_runtime_tick", runtimeTickStart);
+
 		auto resources = *runtime->GetResources();
 		for (auto resource : resources)
 		{
+			const auto resourceTickStart = std::chrono::steady_clock::now();
 			resource->Tick();
+			runtime->RecordHitchSample("__resource_tick:" + resource->GetName(), resourceTickStart);
 		}
 	}
 
@@ -199,9 +373,15 @@ class OmpNodeComponent final : public IOmpNodeComponent, public CoreEventHandler
 		{
 			runtime->Dispose();
 		}
+
+		if (pawnComponent_)
+		{
+			pawnComponent_->getEventDispatcher().removeEventHandler(this);
+		}
 	}
 
 	ICore* core = nullptr;
+	IPawnComponent* pawnComponent_ = nullptr;
 	Runtime* runtime = nullptr;
 	OMPAPI_t ompapi;
 };

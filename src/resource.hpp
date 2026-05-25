@@ -1,5 +1,7 @@
 #pragma once
 
+#include <chrono>
+
 #include "common.hpp"
 #include "ompcapi.h"
 
@@ -84,6 +86,16 @@ public:
 
 	void TickRuntimeAndCurrentResource();
 
+	bool WaitForPromise(
+		const Impl::String& name,
+		v8::Local<v8::Promise> promise,
+		bool returnFalseOnFalseResult = true);
+
+	void LogSlowEventCall(
+		const Impl::String& name,
+		long long callDurationMs,
+		int argCount = -1);
+
 	template <typename... Args>
 	bool DispatchEvent(const Impl::String& name, bool waitForPromise, OmpNodeEventBadRet badRet, Args... args)
 	{
@@ -114,7 +126,12 @@ public:
 
 		(args_.push_back(helpers::JSValue(isolate, args)), ...);
 
+		const auto callStart = std::chrono::steady_clock::now();
 		auto retn = handler->Call(context.Get(isolate), v8::Undefined(isolate), args_.size(), args_.data());
+		const auto callDurationMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+									 std::chrono::steady_clock::now() - callStart)
+									 .count();
+		LogSlowEventCall(name, callDurationMs);
 		if (retn.IsEmpty())
 		{
 			return true;
@@ -124,48 +141,7 @@ public:
 			auto returnValue = retn.ToLocalChecked();
 			if (waitForPromise && returnValue->IsPromise())
 			{
-				v8::Local<v8::Promise> promise = returnValue.As<v8::Promise>();
-				v8::Promise::PromiseState initialState = promise->State();
-
-				int loopCount = 0;
-				const int maxLoops = 50000;
-				while (true)
-				{
-					v8::Promise::PromiseState state = promise->State();
-					if (state == v8::Promise::PromiseState::kPending)
-					{
-						loopCount++;
-						if (loopCount % 1000 == 0)
-						{
-							// runtime->GetCore()->logLn(LogLevel::Warning, "DispatchEvent( name = %s ) - Still waiting for promise (loop %d)...\n", name.c_str(), loopCount);
-						}
-
-						// Timeout mechanism
-						if (loopCount > maxLoops)
-						{
-							// runtime->GetCore()->logLn(LogLevel::Warning, "DispatchEvent( name = %s ) - TIMEOUT: Promise did not resolve after %d loops. Returning true.\n", name.c_str(), maxLoops);
-							return true;
-						}
-
-						// Run event loop
-						TickRuntimeAndCurrentResource();
-					}
-					else if (state == v8::Promise::PromiseState::kFulfilled)
-					{
-						v8::Local<v8::Value> value = promise->Result();
-						if (value->IsFalse())
-						{
-							return false;
-						}
-
-						return true;
-					}
-					else if (state == v8::Promise::PromiseState::kRejected)
-					{
-						// TODO: Do something about rejection in here
-						return true;
-					}
-				}
+				return WaitForPromise(name, returnValue.As<v8::Promise>());
 			}
 
 			return returnValue->BooleanValue(isolate);

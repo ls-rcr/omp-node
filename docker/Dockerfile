@@ -22,9 +22,11 @@ RUN \
     && \
     useradd -m user
 
+COPY docker-entrypoint.sh /home/user/docker-entrypoint.sh
+RUN sed -i 's/\r//' /home/user/docker-entrypoint.sh && chmod +x /home/user/docker-entrypoint.sh && chown user:user /home/user/docker-entrypoint.sh
+
 USER user
 
 ENV PATH=~/.local/bin:${PATH}
 
-COPY docker-entrypoint.sh /
-CMD /docker-entrypoint.sh
+CMD ["/home/user/docker-entrypoint.sh"]

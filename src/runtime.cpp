@@ -4,7 +4,49 @@
 #include "json.hpp"
 #include "helpers/v8.hpp"
 #include <ghc/filesystem.hpp>
+#include <algorithm>
 #include <fstream>
+
+namespace
+{
+void RuntimeGCPrologue(v8::Isolate* isolate, v8::GCType type, v8::GCCallbackFlags flags, void* data)
+{
+	static_cast<Runtime*>(data)->OnGCPrologue(type, flags);
+}
+
+void RuntimeGCEpilogue(v8::Isolate* isolate, v8::GCType type, v8::GCCallbackFlags flags, void* data)
+{
+	static_cast<Runtime*>(data)->OnGCEpilogue(type, flags);
+}
+
+Impl::String GCTypeName(v8::GCType type)
+{
+	Impl::String name;
+
+	if (type & v8::kGCTypeScavenge)
+		name += "scavenge+";
+	if (type & v8::kGCTypeMinorMarkCompact)
+		name += "minor_mark_compact+";
+	if (type & v8::kGCTypeMarkSweepCompact)
+		name += "mark_sweep_compact+";
+	if (type & v8::kGCTypeIncrementalMarking)
+		name += "incremental_marking+";
+	if (type & v8::kGCTypeProcessWeakCallbacks)
+		name += "weak_callbacks+";
+
+	if (name.empty())
+		return "unknown";
+
+	name.pop_back();
+	return name;
+}
+
+bool IsWrapperHitchSample(const Impl::String& name)
+{
+	return name.rfind("__node_runtime_tick", 0) == 0 ||
+		name.rfind("__resource_tick:", 0) == 0;
+}
+}
 
 bool Runtime::Init(ICore* c, OMPAPI_t* oapi)
 {
@@ -37,6 +79,9 @@ bool Runtime::Init(ICore* c, OMPAPI_t* oapi)
 	{
 		return false;
 	}
+
+	isolate->AddGCPrologueCallback(RuntimeGCPrologue, this);
+	isolate->AddGCEpilogueCallback(RuntimeGCEpilogue, this);
 
 	// node::IsolateSettings is;
 	// node::SetIsolateUpForNode(isolate, is);
@@ -126,7 +171,144 @@ void Runtime::Tick()
 	v8::SealHandleScope seal(isolate);
 
 	// uv_run(uv_default_loop(), UV_RUN_NOWAIT);
+	const auto drainStart = std::chrono::steady_clock::now();
 	platform->DrainTasks(isolate);
+	RecordHitchSample("__node_parent_platform_tasks", drainStart, false);
+}
+
+void Runtime::BeginServerTick()
+{
+	FlushHitchSummary();
+	hitchTickStats.clear();
+	hitchTickTotalUs = 0;
+	hitchTickCalls = 0;
+}
+
+void Runtime::RecordHitchSample(const Impl::String& name, long long durationUs, bool includeInTotal)
+{
+	if (!hitchLogConfig.enabled || durationUs <= 0)
+	{
+		return;
+	}
+
+	if (includeInTotal)
+	{
+		hitchTickTotalUs += durationUs;
+		hitchTickCalls++;
+	}
+
+	for (auto& stat : hitchTickStats)
+	{
+		if (stat.name == name)
+		{
+			stat.totalUs += durationUs;
+			if (includeInTotal)
+			{
+				stat.calls++;
+			}
+			if (durationUs > stat.maxUs)
+			{
+				stat.maxUs = durationUs;
+			}
+			return;
+		}
+	}
+
+	HitchTickStat stat;
+	stat.name = name;
+	stat.totalUs = durationUs;
+	stat.maxUs = durationUs;
+	stat.calls = includeInTotal ? 1 : 0;
+	hitchTickStats.push_back(stat);
+}
+
+void Runtime::OnGCPrologue(v8::GCType type, v8::GCCallbackFlags flags)
+{
+	gcStart = std::chrono::steady_clock::now();
+	gcType = type;
+}
+
+void Runtime::OnGCEpilogue(v8::GCType type, v8::GCCallbackFlags flags)
+{
+	if (gcStart.time_since_epoch().count() == 0)
+	{
+		return;
+	}
+
+	RecordHitchSample("__v8_gc:" + GCTypeName(gcType), gcStart, false);
+	gcStart = {};
+}
+
+void Runtime::FlushHitchSummary()
+{
+	if (!hitchLogConfig.enabled ||
+		!core ||
+		hitchTickTotalUs < static_cast<long long>(hitchLogConfig.tickWarnMs) * 1000 ||
+		hitchTickStats.empty())
+	{
+		return;
+	}
+
+	const auto now = std::chrono::steady_clock::now();
+	if (lastHitchSummaryLog.time_since_epoch().count() != 0)
+	{
+		const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastHitchSummaryLog).count();
+		if (elapsedMs < hitchLogConfig.repeatMs)
+		{
+			return;
+		}
+	}
+	lastHitchSummaryLog = now;
+
+	auto stats = hitchTickStats;
+	std::sort(
+		stats.begin(),
+		stats.end(),
+		[](const HitchTickStat& lhs, const HitchTickStat& rhs)
+		{
+			return lhs.totalUs > rhs.totalUs;
+		});
+
+	Impl::String details;
+	const int detailCount = std::min<int>(5, stats.size());
+	const HitchTickStat* topCause = &stats[0];
+	for (const auto& stat : stats)
+	{
+		if (!IsWrapperHitchSample(stat.name))
+		{
+			topCause = &stat;
+			break;
+		}
+	}
+
+	for (int i = 0; i < detailCount; i++)
+	{
+		if (!details.empty())
+		{
+			details += ", ";
+		}
+
+		details += stats[i].name;
+		details += "[calls=" + std::to_string(stats[i].calls);
+		details += " total_ms=" + std::to_string(stats[i].totalUs / 1000.0);
+		details += " max_ms=" + std::to_string(stats[i].maxUs / 1000.0);
+		details += "]";
+	}
+
+	core->logLn(
+		LogLevel::Warning,
+		"[omp-node][tick-hitch] total_ms=%.3f calls=%d top=%s top_ms=%.3f top_calls=%d top_max_ms=%.3f cause=%s cause_ms=%.3f cause_calls=%d cause_max_ms=%.3f details=%s",
+		hitchTickTotalUs / 1000.0,
+		hitchTickCalls,
+		stats[0].name.c_str(),
+		stats[0].totalUs / 1000.0,
+		stats[0].calls,
+		stats[0].maxUs / 1000.0,
+		topCause->name.c_str(),
+		topCause->totalUs / 1000.0,
+		topCause->calls,
+		topCause->maxUs / 1000.0,
+		details.c_str());
 }
 
 void Runtime::Dispose()
@@ -136,6 +318,9 @@ void Runtime::Dispose()
 	{
 		resource->Stop();
 	}
+
+	isolate->RemoveGCPrologueCallback(RuntimeGCPrologue, this);
+	isolate->RemoveGCEpilogueCallback(RuntimeGCEpilogue, this);
 
 	bool platform_finished = false;
 	platform->AddIsolateFinishedCallback(
@@ -199,6 +384,24 @@ void Runtime::StoreExtraNodeConfig()
 	inspectorConfig.host = core->getConfig().getString("node.inspector.host").to_string();
 	inspectorConfig.port = *core->getConfig().getInt("node.inspector.port");
 	inspectorConfig.wait = *core->getConfig().getBool("node.inspector.wait");
+
+	hitchLogConfig.enabled = *core->getConfig().getBool("node.hitch_log.enable");
+	hitchLogConfig.tickWarnMs = *core->getConfig().getInt("node.hitch_log.tick_warn_ms");
+	hitchLogConfig.promiseWarnMs = *core->getConfig().getInt("node.hitch_log.promise_warn_ms");
+	hitchLogConfig.listenerWarnMs = *core->getConfig().getInt("node.hitch_log.listener_warn_ms");
+	hitchLogConfig.repeatMs = *core->getConfig().getInt("node.hitch_log.repeat_ms");
+
+	if (core)
+	{
+		core->logLn(
+			LogLevel::Message,
+			"[omp-node] Hitch logging %s (tick_warn_ms=%d, promise_warn_ms=%d, listener_warn_ms=%d, repeat_ms=%d)",
+			hitchLogConfig.enabled ? "ENABLED" : "disabled",
+			hitchLogConfig.tickWarnMs,
+			hitchLogConfig.promiseWarnMs,
+			hitchLogConfig.listenerWarnMs,
+			hitchLogConfig.repeatMs);
+	}
 }
 
 std::vector<StringView> Runtime::GetResourcePathsFromconfig()

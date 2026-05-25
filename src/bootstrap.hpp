@@ -10,12 +10,18 @@ const util = require("util");
 const EventEmitter = require('events');
 
 const inspector = require("inspector");
+const hitchLogConfig = __internal_hitchLogConfig ?? {};
+
+function shouldIgnoreSlowJsEvent(name) {
+  return name.endsWith("PoolEntryCreate") || name.endsWith("PoolEntryDestroy");
+}
 
 __internal_omp.eventEmitter_raw = new EventEmitter();
 __internal_omp.eventEmitter = new EventEmitter();
 
 async function __internal_globalEventHandler(name, badRet, ...args)
 {
+  const eventStart = Date.now();
   let listeners = __internal_omp.eventEmitter_raw.listeners(name);
   let noBadRet = false;
 
@@ -29,9 +35,11 @@ async function __internal_globalEventHandler(name, badRet, ...args)
     for (let i = 0; i < listeners.length; i++) {
       const listener = listeners[i];
       try {
+        const listenerStart = Date.now();
         const listenerResult = noBadRet ? listener(...args) : listener(badRet, ...args);
+        const isPromise = listenerResult instanceof Promise;
         
-        if (listenerResult instanceof Promise) {
+        if (isPromise) {
           try {
             result = await listenerResult;
           } catch (promiseError) {
@@ -40,6 +48,17 @@ async function __internal_globalEventHandler(name, badRet, ...args)
           }
         } else {
           result = listenerResult;
+        }
+
+        const listenerDuration = Date.now() - listenerStart;
+        if (
+          hitchLogConfig.enabled &&
+          !shouldIgnoreSlowJsEvent(name) &&
+          listenerDuration >= (hitchLogConfig.listenerWarnMs ?? 50)
+        ) {
+          __internal_omp.log(
+            `[omp-node][js-listener-slow] resource=${__internal_resource.name} event=${name} listener=${listener.name || "<anonymous>"} duration_ms=${listenerDuration} promise=${isPromise} listener_index=${i} listener_count=${listeners.length}`
+          );
         }
       } catch (listenerError) {
         throw listenerError;
@@ -66,6 +85,17 @@ async function __internal_globalEventHandler(name, badRet, ...args)
   } catch (e) {
     console.error("Global error in event handler:", e);
     console.error("Global error stack:", e.stack);
+  }
+
+  const totalDuration = Date.now() - eventStart;
+  if (
+    hitchLogConfig.enabled &&
+    !shouldIgnoreSlowJsEvent(name) &&
+    totalDuration >= (hitchLogConfig.listenerWarnMs ?? 50)
+  ) {
+    __internal_omp.log(
+      `[omp-node][js-event-slow] resource=${__internal_resource.name} event=${name} duration_ms=${totalDuration} listener_count=${listeners.length}`
+    );
   }
 
   return result;

@@ -1,6 +1,10 @@
 #pragma once
 #include "resource.hpp"
 
+#include <chrono>
+
+struct IPawnComponent;
+
 class Runtime
 {
 	struct InspectorConfig
@@ -9,6 +13,23 @@ class Runtime
 		Impl::String host;
 		int port;
 		bool wait;
+	};
+
+	struct HitchLogConfig
+	{
+		bool enabled;
+		int tickWarnMs;
+		int promiseWarnMs;
+		int listenerWarnMs;
+		int repeatMs;
+	};
+
+	struct HitchTickStat
+	{
+		Impl::String name;
+		long long totalUs = 0;
+		long long maxUs = 0;
+		int calls = 0;
 	};
 
 public:
@@ -27,6 +48,7 @@ public:
 	template <typename... Args>
 	bool DispatchEvents(const Impl::String& name, bool waitForPromise, OmpNodeEventBadRet badRet, Args... args)
 	{
+		const auto dispatchStart = std::chrono::steady_clock::now();
 		auto resources = *GetResources();
 		bool result = true;
 		for (auto resource : resources)
@@ -37,12 +59,14 @@ public:
 			case OmpNodeEventBadRet::False:
 				if (!result)
 				{
+					RecordHitchSample(name, dispatchStart);
 					return false;
 				}
 				break;
 			case OmpNodeEventBadRet::True:
 				if (result)
 				{
+					RecordHitchSample(name, dispatchStart);
 					return true;
 				}
 				break;
@@ -52,11 +76,13 @@ public:
 			}
 		}
 
+		RecordHitchSample(name, dispatchStart);
 		return result;
 	}
 
 	bool DispatchEvents(const Impl::String& name, bool waitForPromise, OmpNodeEventBadRet badRet, const OmpNodeEventArgList& argList)
 	{
+		const auto dispatchStart = std::chrono::steady_clock::now();
 		auto resources = *GetResources();
 		bool result = true;
 		for (auto resource : resources)
@@ -67,12 +93,14 @@ public:
 			case OmpNodeEventBadRet::False:
 				if (!result)
 				{
+					RecordHitchSample(name, dispatchStart);
 					return false;
 				}
 				break;
 			case OmpNodeEventBadRet::True:
 				if (result)
 				{
+					RecordHitchSample(name, dispatchStart);
 					return true;
 				}
 				break;
@@ -82,6 +110,7 @@ public:
 			}
 		}
 
+		RecordHitchSample(name, dispatchStart);
 		return result;
 	}
 
@@ -133,6 +162,16 @@ public:
 		return core;
 	}
 
+	IPawnComponent* GetPawnComponent()
+	{
+		return pawnComponent_;
+	}
+
+	void SetPawnComponent(IPawnComponent* p)
+	{
+		pawnComponent_ = p;
+	}
+
 	OMPAPI_t* GetOMPAPI()
 	{
 		return ompapi;
@@ -143,6 +182,32 @@ public:
 		return inspectorConfig;
 	}
 
+	HitchLogConfig GetHitchLogConfig() const
+	{
+		return hitchLogConfig;
+	}
+
+	void BeginServerTick();
+
+	void RecordHitchSample(const Impl::String& name, long long durationUs, bool includeInTotal = true);
+
+	void RecordHitchSample(
+		const Impl::String& name,
+		const std::chrono::steady_clock::time_point& start,
+		bool includeInTotal = true)
+	{
+		RecordHitchSample(
+			name,
+			std::chrono::duration_cast<std::chrono::microseconds>(
+				std::chrono::steady_clock::now() - start)
+				.count(),
+			includeInTotal);
+	}
+
+	void OnGCPrologue(v8::GCType type, v8::GCCallbackFlags flags);
+
+	void OnGCEpilogue(v8::GCType type, v8::GCCallbackFlags flags);
+
 	static Runtime& Instance()
 	{
 		static Runtime _Instance;
@@ -152,6 +217,7 @@ public:
 private:
 	ICore* core = nullptr;
 	OMPAPI_t* ompapi = nullptr;
+	IPawnComponent* pawnComponent_ = nullptr;
 
 	v8::Isolate* isolate;
 	helpers::CopyablePersistent<v8::Context> context;
@@ -160,10 +226,19 @@ private:
 	FlatHashSet<Resource*> resources;
 	std::vector<ResourceInfo> resourcesInfo;
 	InspectorConfig inspectorConfig;
+	HitchLogConfig hitchLogConfig;
+	std::vector<HitchTickStat> hitchTickStats;
+	long long hitchTickTotalUs = 0;
+	int hitchTickCalls = 0;
+	std::chrono::steady_clock::time_point lastHitchSummaryLog {};
+	std::chrono::steady_clock::time_point gcStart {};
+	v8::GCType gcType = v8::kGCTypeAll;
 
 	std::vector<Impl::String> GetNodeArgs();
 
 	void StoreExtraNodeConfig();
 
 	std::vector<StringView> GetResourcePathsFromconfig();
+
+	void FlushHitchSummary();
 };

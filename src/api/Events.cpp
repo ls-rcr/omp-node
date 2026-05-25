@@ -58,7 +58,7 @@ public:
 		EventManager::Instance().Register("onPlayerClickTextDraw", EventCallback_Common(&onPlayerClickTextDraw));
 		EventManager::Instance().Register("onPlayerClickPlayerTextDraw", EventCallback_Common(&onPlayerClickPlayerTextDraw));
 		EventManager::Instance().Register("onPlayerConnect", EventCallback_Common(&onPlayerConnect));
-		EventManager::Instance().Register("onPlayerSpawn", EventCallback_Common(&onPlayerSpawn));
+		//EventManager::Instance().Register("onPlayerSpawn", EventCallback_Common(&onPlayerSpawn));
 		EventManager::Instance().Register("onPlayerCommandText", EventCallback_Common(&onPlayerCommandText));
 		EventManager::Instance().Register("onPlayerKeyStateChange", EventCallback_Common(&onPlayerKeyStateChange));
 		EventManager::Instance().Register("onIncomingConnection", EventCallback_Common(&onIncomingConnection));
@@ -72,7 +72,7 @@ public:
 		EventManager::Instance().Register("onPlayerShotVehicle", EventCallback_Common(&onPlayerShotVehicle));
 		EventManager::Instance().Register("onPlayerShotObject", EventCallback_Common(&onPlayerShotObject));
 		EventManager::Instance().Register("onPlayerShotPlayerObject", EventCallback_Common(&onPlayerShotPlayerObject));
-		EventManager::Instance().Register("onPlayerDeath", EventCallback_Common(&onPlayerDeath));
+		//EventManager::Instance().Register("onPlayerDeath", EventCallback_Common(&onPlayerDeath));
 		EventManager::Instance().Register("onPlayerTakeDamage", EventCallback_Common(&onPlayerTakeDamage));
 		EventManager::Instance().Register("onPlayerGiveDamage", EventCallback_Common(&onPlayerGiveDamage));
 		EventManager::Instance().Register("onPlayerInteriorChange", EventCallback_Common(&onPlayerInteriorChange));
@@ -362,19 +362,21 @@ public:
 		return Runtime::Instance().DispatchEvents("playerConnect", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)));
 	}
 
-	static bool onPlayerSpawn(EventArgs_onPlayerSpawn* args)
+	// SDK onPlayerSpawn is called before pawn one, but pawn one got fixes/hacks so need to listen to that one not this
+/*	static bool onPlayerSpawn(EventArgs_onPlayerSpawn* args)
 	{
 		return Runtime::Instance().DispatchEvents("playerSpawn", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)));
-	}
+	}*/
 
 	static bool onPlayerCommandText(EventArgs_onPlayerCommandText* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerCommandText", true, OmpNodeEventBadRet::True, uintptr_t(*(args->list->player)), *(args->list->command));
+		Runtime::Instance().DispatchEvents("playerCommandText", true, OmpNodeEventBadRet::True, uintptr_t(*(args->list->player)), *(args->list->command));
+		return false;
 	}
 
 	static bool onPlayerKeyStateChange(EventArgs_onPlayerKeyStateChange* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerKeyStateChange", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), *(args->list->newKeys), *(args->list->oldKeys));
+		return Runtime::Instance().DispatchEvents("playerKeyStateChange", false, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), *(args->list->newKeys), *(args->list->oldKeys));
 	}
 
 	static bool onIncomingConnection(EventArgs_onIncomingConnection* args)
@@ -394,12 +396,12 @@ public:
 
 	static bool onPlayerStreamIn(EventArgs_onPlayerStreamIn* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerStreamIn", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->forPlayer)));
+		return Runtime::Instance().DispatchEvents("playerStreamIn", false, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->forPlayer)));
 	}
 
 	static bool onPlayerStreamOut(EventArgs_onPlayerStreamOut* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerStreamOut", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->forPlayer)));
+		return Runtime::Instance().DispatchEvents("playerStreamOut", false, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->forPlayer)));
 	}
 
 	static bool onPlayerText(EventArgs_onPlayerText* args)
@@ -432,10 +434,10 @@ public:
 		return Runtime::Instance().DispatchEvents("playerShotPlayerObject", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->target)), *(args->list->weapon), *(args->list->x), *(args->list->y), *(args->list->z));
 	}
 
-	static bool onPlayerDeath(EventArgs_onPlayerDeath* args)
+	/*static bool onPlayerDeath(EventArgs_onPlayerDeath* args)
 	{
 		return Runtime::Instance().DispatchEvents("playerDeath", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->killer)), *(args->list->reason));
-	}
+	}*/
 
 	static bool onPlayerTakeDamage(EventArgs_onPlayerTakeDamage* args)
 	{
@@ -454,7 +456,7 @@ public:
 
 	static bool onPlayerStateChange(EventArgs_onPlayerStateChange* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerStateChange", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), *(args->list->newState), *(args->list->oldState));
+		return Runtime::Instance().DispatchEvents("playerStateChange", false, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), *(args->list->newState), *(args->list->oldState));
 	}
 
 	static bool onPlayerClickMap(EventArgs_onPlayerClickMap* args)
@@ -474,7 +476,7 @@ public:
 
 	static bool onPlayerUpdate(EventArgs_onPlayerUpdate* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerUpdate", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->player)));
+		return true;
 	}
 
 	static bool onVehicleStreamIn(EventArgs_onVehicleStreamIn* args)
