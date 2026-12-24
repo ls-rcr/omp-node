@@ -176,6 +176,7 @@ bool Resource::Start()
 	auto hitchLogConfig = Runtime::Instance().GetHitchLogConfig();
 	v8::Local<v8::Object> hitchLogConfigObj = v8::Object::New(isolate);
 	hitchLogConfigObj->Set(_context, v8::String::NewFromUtf8(isolate, "enabled").ToLocalChecked(), v8::Boolean::New(isolate, hitchLogConfig.enabled));
+	hitchLogConfigObj->Set(_context, v8::String::NewFromUtf8(isolate, "tickEnabled").ToLocalChecked(), v8::Boolean::New(isolate, hitchLogConfig.tickEnabled));
 	hitchLogConfigObj->Set(_context, v8::String::NewFromUtf8(isolate, "tickWarnMs").ToLocalChecked(), v8::Int32::New(isolate, hitchLogConfig.tickWarnMs));
 	hitchLogConfigObj->Set(_context, v8::String::NewFromUtf8(isolate, "promiseWarnMs").ToLocalChecked(), v8::Int32::New(isolate, hitchLogConfig.promiseWarnMs));
 	hitchLogConfigObj->Set(_context, v8::String::NewFromUtf8(isolate, "listenerWarnMs").ToLocalChecked(), v8::Int32::New(isolate, hitchLogConfig.listenerWarnMs));
@@ -285,7 +286,7 @@ void Resource::Tick()
 	runtime->RecordHitchSample("__resource_microtasks_before:" + resource.name, microtasksBeforeStart, false);
 
 	const auto drainStart = std::chrono::steady_clock::now();
-	runtime->GetPlatform()->DrainTasks(isolate);
+	runtime->GetPlatform()->FlushForegroundTasks(isolate);
 	runtime->RecordHitchSample("__resource_platform_tasks:" + resource.name, drainStart, false);
 
 	const auto uvStart = std::chrono::steady_clock::now();

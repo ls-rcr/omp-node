@@ -187,6 +187,7 @@ class OmpNodeComponent final : public IOmpNodeComponent, public CoreEventHandler
 
 			// hitch logging
 			config.setBool("node.hitch_log.enable", false);
+			config.setBool("node.hitch_log.tick_enable", true);
 			config.setInt("node.hitch_log.tick_warn_ms", 5);
 			config.setInt("node.hitch_log.promise_warn_ms", 100);
 			config.setInt("node.hitch_log.listener_warn_ms", 50);
@@ -227,6 +228,11 @@ class OmpNodeComponent final : public IOmpNodeComponent, public CoreEventHandler
 			if (config.getType("node.hitch_log.enable") == ConfigOptionType_None)
 			{
 				config.setBool("node.hitch_log.enable", false);
+			}
+
+			if (config.getType("node.hitch_log.tick_enable") == ConfigOptionType_None)
+			{
+				config.setBool("node.hitch_log.tick_enable", true);
 			}
 
 			if (config.getType("node.hitch_log.tick_warn_ms") == ConfigOptionType_None)

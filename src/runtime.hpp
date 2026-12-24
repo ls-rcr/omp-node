@@ -18,6 +18,7 @@ class Runtime
 	struct HitchLogConfig
 	{
 		bool enabled;
+		bool tickEnabled;
 		int tickWarnMs;
 		int promiseWarnMs;
 		int listenerWarnMs;

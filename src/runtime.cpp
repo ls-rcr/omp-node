@@ -172,7 +172,7 @@ void Runtime::Tick()
 
 	// uv_run(uv_default_loop(), UV_RUN_NOWAIT);
 	const auto drainStart = std::chrono::steady_clock::now();
-	platform->DrainTasks(isolate);
+	platform->FlushForegroundTasks(isolate);
 	RecordHitchSample("__node_parent_platform_tasks", drainStart, false);
 }
 
@@ -242,6 +242,7 @@ void Runtime::OnGCEpilogue(v8::GCType type, v8::GCCallbackFlags flags)
 void Runtime::FlushHitchSummary()
 {
 	if (!hitchLogConfig.enabled ||
+		!hitchLogConfig.tickEnabled ||
 		!core ||
 		hitchTickTotalUs < static_cast<long long>(hitchLogConfig.tickWarnMs) * 1000 ||
 		hitchTickStats.empty())
@@ -362,7 +363,7 @@ void Runtime::Dispose()
 std::vector<Impl::String> Runtime::GetNodeArgs()
 {
 	// https://nodejs.org/docs/latest-v18.x/api/cli.html#options
-	std::vector<Impl::String> args = { "omp-server", "--no-warnings", "--experimental-default-type=module" };
+	std::vector<Impl::String> args = { "omp-server", "--experimental-default-type=module" };
 
 	if (core)
 	{
@@ -386,6 +387,7 @@ void Runtime::StoreExtraNodeConfig()
 	inspectorConfig.wait = *core->getConfig().getBool("node.inspector.wait");
 
 	hitchLogConfig.enabled = *core->getConfig().getBool("node.hitch_log.enable");
+	hitchLogConfig.tickEnabled = *core->getConfig().getBool("node.hitch_log.tick_enable");
 	hitchLogConfig.tickWarnMs = *core->getConfig().getInt("node.hitch_log.tick_warn_ms");
 	hitchLogConfig.promiseWarnMs = *core->getConfig().getInt("node.hitch_log.promise_warn_ms");
 	hitchLogConfig.listenerWarnMs = *core->getConfig().getInt("node.hitch_log.listener_warn_ms");
@@ -395,8 +397,9 @@ void Runtime::StoreExtraNodeConfig()
 	{
 		core->logLn(
 			LogLevel::Message,
-			"[omp-node] Hitch logging %s (tick_warn_ms=%d, promise_warn_ms=%d, listener_warn_ms=%d, repeat_ms=%d)",
+			"[omp-node] Hitch logging %s (tick_enable=%s, tick_warn_ms=%d, promise_warn_ms=%d, listener_warn_ms=%d, repeat_ms=%d)",
 			hitchLogConfig.enabled ? "ENABLED" : "disabled",
+			hitchLogConfig.tickEnabled ? "true" : "false",
 			hitchLogConfig.tickWarnMs,
 			hitchLogConfig.promiseWarnMs,
 			hitchLogConfig.listenerWarnMs,

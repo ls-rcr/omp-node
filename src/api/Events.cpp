@@ -1,4 +1,6 @@
 #include "./Impl.hpp"
+#include "Server/Components/Objects/objects.hpp"
+#include "Server/Components/TextDraws/textdraws.hpp"
 
 class OMP_NODE_Events
 {
@@ -23,28 +25,6 @@ public:
 		EventManager::Instance().Register("onPlayerClickGangZone", EventCallback_Common(&onPlayerClickGangZone));
 		EventManager::Instance().Register("onPlayerSelectedMenuRow", EventCallback_Common(&onPlayerSelectedMenuRow));
 		EventManager::Instance().Register("onPlayerExitedMenu", EventCallback_Common(&onPlayerExitedMenu));
-		EventManager::Instance().Register("onNPCFinishMove", EventCallback_Common(&onNPCFinishMove));
-		EventManager::Instance().Register("onNPCCreate", EventCallback_Common(&onNPCCreate));
-		EventManager::Instance().Register("onNPCDestroy", EventCallback_Common(&onNPCDestroy));
-		EventManager::Instance().Register("onNPCWeaponStateChange", EventCallback_Common(&onNPCWeaponStateChange));
-		EventManager::Instance().Register("onNPCTakeDamage", EventCallback_Common(&onNPCTakeDamage));
-		EventManager::Instance().Register("onNPCGiveDamage", EventCallback_Common(&onNPCGiveDamage));
-		EventManager::Instance().Register("onNPCDeath", EventCallback_Common(&onNPCDeath));
-		EventManager::Instance().Register("onNPCSpawn", EventCallback_Common(&onNPCSpawn));
-		EventManager::Instance().Register("onNPCRespawn", EventCallback_Common(&onNPCRespawn));
-		EventManager::Instance().Register("onNPCPlaybackStart", EventCallback_Common(&onNPCPlaybackStart));
-		EventManager::Instance().Register("onNPCPlaybackEnd", EventCallback_Common(&onNPCPlaybackEnd));
-		EventManager::Instance().Register("onNPCShotMissed", EventCallback_Common(&onNPCShotMissed));
-		EventManager::Instance().Register("onNPCShotPlayer", EventCallback_Common(&onNPCShotPlayer));
-		EventManager::Instance().Register("onNPCShotNPC", EventCallback_Common(&onNPCShotNPC));
-		EventManager::Instance().Register("onNPCShotVehicle", EventCallback_Common(&onNPCShotVehicle));
-		EventManager::Instance().Register("onNPCShotObject", EventCallback_Common(&onNPCShotObject));
-		EventManager::Instance().Register("onNPCShotPlayerObject", EventCallback_Common(&onNPCShotPlayerObject));
-		EventManager::Instance().Register("onNPCFinishNodePoint", EventCallback_Common(&onNPCFinishNodePoint));
-		EventManager::Instance().Register("onNPCFinishNode", EventCallback_Common(&onNPCFinishNode));
-		EventManager::Instance().Register("onNPCChangeNode", EventCallback_Common(&onNPCChangeNode));
-		EventManager::Instance().Register("onNPCFinishMovePath", EventCallback_Common(&onNPCFinishMovePath));
-		EventManager::Instance().Register("onNPCFinishMovePathPoint", EventCallback_Common(&onNPCFinishMovePathPoint));
 		EventManager::Instance().Register("onObjectMove", EventCallback_Common(&onObjectMove));
 		EventManager::Instance().Register("onPlayerObjectMove", EventCallback_Common(&onPlayerObjectMove));
 		EventManager::Instance().Register("onPlayerEditObject", EventCallback_Common(&onPlayerEditObject));
@@ -92,7 +72,8 @@ public:
 		EventManager::Instance().Register("onVehicleRespray", EventCallback_Common(&onVehicleRespray));
 		EventManager::Instance().Register("onEnterExitModShop", EventCallback_Common(&onEnterExitModShop));
 		EventManager::Instance().Register("onVehicleSpawn", EventCallback_Common(&onVehicleSpawn));
-		EventManager::Instance().Register("onUnoccupiedVehicleUpdate", EventCallback_Common(&onUnoccupiedVehicleUpdate));
+		// Disabled: high-frequency empty vehicle sync bursts do not need JS dispatch here.
+		// EventManager::Instance().Register("onUnoccupiedVehicleUpdate", EventCallback_Common(&onUnoccupiedVehicleUpdate));
 		EventManager::Instance().Register("onTrailerUpdate", EventCallback_Common(&onTrailerUpdate));
 		EventManager::Instance().Register("onVehicleSirenStateChange", EventCallback_Common(&onVehicleSirenStateChange));
 	}
@@ -134,6 +115,9 @@ public:
 
 	static bool onPlayerRequestClass(EventArgs_onPlayerRequestClass* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerRequestClass", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->player)), *(args->list->classId));
 	}
 
@@ -187,134 +171,43 @@ public:
 		return Runtime::Instance().DispatchEvents("playerExitedMenu", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)));
 	}
 
-	static bool onNPCFinishMove(EventArgs_onNPCFinishMove* args)
+	static int findPlayerObjectOwner(IPlayerObject* object)
 	{
-		return Runtime::Instance().DispatchEvents("npcFinishMove", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->npc)));
-	}
-
-	static bool onNPCCreate(EventArgs_onNPCCreate* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcCreate", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->npc)));
-	}
-
-	static bool onNPCDestroy(EventArgs_onNPCDestroy* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcDestroy", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->npc)));
-	}
-
-	static bool onNPCWeaponStateChange(EventArgs_onNPCWeaponStateChange* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcWeaponStateChange", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->npc)), *(args->list->newState), *(args->list->oldState));
-	}
-
-	static bool onNPCTakeDamage(EventArgs_onNPCTakeDamage* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcTakeDamage", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->npc)), uintptr_t(*(args->list->damager)), *(args->list->damage), *(args->list->weapon), *(args->list->bodyPart));
-	}
-
-	static bool onNPCGiveDamage(EventArgs_onNPCGiveDamage* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcGiveDamage", true, OmpNodeEventBadRet::True, uintptr_t(*(args->list->npc)), uintptr_t(*(args->list->damaged)), *(args->list->damage), *(args->list->weapon), *(args->list->bodyPart));
-	}
-
-	static bool onNPCDeath(EventArgs_onNPCDeath* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcDeath", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->npc)), uintptr_t(*(args->list->killer)), *(args->list->reason));
-	}
-
-	static bool onNPCSpawn(EventArgs_onNPCSpawn* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcSpawn", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->npc)));
-	}
-
-	static bool onNPCRespawn(EventArgs_onNPCRespawn* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcRespawn", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->npc)));
-	}
-
-	static bool onNPCPlaybackStart(EventArgs_onNPCPlaybackStart* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcPlaybackStart", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->npc)), *(args->list->recordId));
-	}
-
-	static bool onNPCPlaybackEnd(EventArgs_onNPCPlaybackEnd* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcPlaybackEnd", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->npc)), *(args->list->recordId));
-	}
-
-	static bool onNPCShotMissed(EventArgs_onNPCShotMissed* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcShotMissed", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->npc)), *(args->list->weapon), *(args->list->offsetX), *(args->list->offsetY), *(args->list->offsetZ));
-	}
-
-	static bool onNPCShotPlayer(EventArgs_onNPCShotPlayer* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcShotPlayer", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->npc)), uintptr_t(*(args->list->player)), *(args->list->weapon), *(args->list->offsetX), *(args->list->offsetY), *(args->list->offsetZ));
-	}
-
-	static bool onNPCShotNPC(EventArgs_onNPCShotNPC* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcShotNPC", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->npc)), uintptr_t(*(args->list->npcTarget)), *(args->list->weapon), *(args->list->offsetX), *(args->list->offsetY), *(args->list->offsetZ));
-	}
-
-	static bool onNPCShotVehicle(EventArgs_onNPCShotVehicle* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcShotVehicle", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->npc)), uintptr_t(*(args->list->vehicle)), *(args->list->weapon), *(args->list->offsetX), *(args->list->offsetY), *(args->list->offsetZ));
-	}
-
-	static bool onNPCShotObject(EventArgs_onNPCShotObject* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcShotObject", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->npc)), uintptr_t(*(args->list->object)), *(args->list->weapon), *(args->list->offsetX), *(args->list->offsetY), *(args->list->offsetZ));
-	}
-
-	static bool onNPCShotPlayerObject(EventArgs_onNPCShotPlayerObject* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcShotPlayerObject", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->npc)), uintptr_t(*(args->list->playerObject)), *(args->list->weapon), *(args->list->offsetX), *(args->list->offsetY), *(args->list->offsetZ));
-	}
-
-	static bool onNPCFinishNodePoint(EventArgs_onNPCFinishNodePoint* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcFinishNodePoint", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->npc)), *(args->list->nodeId), *(args->list->pointId));
-	}
-
-	static bool onNPCFinishNode(EventArgs_onNPCFinishNode* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcFinishNode", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->npc)), *(args->list->nodeId));
-	}
-
-	static bool onNPCChangeNode(EventArgs_onNPCChangeNode* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcChangeNode", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->npc)), *(args->list->newNodeId), *(args->list->oldNodeId));
-	}
-
-	static bool onNPCFinishMovePath(EventArgs_onNPCFinishMovePath* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcFinishMovePath", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->npc)), *(args->list->pathId));
-	}
-
-	static bool onNPCFinishMovePathPoint(EventArgs_onNPCFinishMovePathPoint* args)
-	{
-		return Runtime::Instance().DispatchEvents("npcFinishMovePathPoint", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->npc)), *(args->list->pathId), *(args->list->pointId));
+		for (IPlayer* player : Runtime::Instance().GetCore()->getPlayers().entries())
+		{
+			auto data = queryExtension<IPlayerObjectData>(*player);
+			if (data && data->get(object->getID()) == object)
+			{
+				return player->getID();
+			}
+		}
+		return INVALID_PLAYER_ID;
 	}
 
 	static bool onObjectMove(EventArgs_onObjectMove* args)
 	{
-		return Runtime::Instance().DispatchEvents("objectMove", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->object)));
+		// Pass the object ID rather than its pointer; the JS side resolves it
+		// lazily because objectPoolEntryCreate is never dispatched.
+		auto object = reinterpret_cast<IObject*>(*(args->list->object));
+		return Runtime::Instance().DispatchEvents("objectMove", true, OmpNodeEventBadRet::None, object->getID());
 	}
 
 	static bool onPlayerObjectMove(EventArgs_onPlayerObjectMove* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerObjectMove", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->object)));
+		auto object = reinterpret_cast<IPlayerObject*>(*(args->list->object));
+		return Runtime::Instance().DispatchEvents("playerObjectMove", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), findPlayerObjectOwner(object), object->getID());
 	}
 
 	static bool onPlayerEditObject(EventArgs_onPlayerEditObject* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerEditObject", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->object)), *(args->list->response), *(args->list->offsetX), *(args->list->offsetY), *(args->list->offsetZ), *(args->list->rotationX), *(args->list->rotationY), *(args->list->rotationZ));
+		auto object = reinterpret_cast<IObject*>(*(args->list->object));
+		return Runtime::Instance().DispatchEvents("playerEditObject", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), object->getID(), *(args->list->response), *(args->list->offsetX), *(args->list->offsetY), *(args->list->offsetZ), *(args->list->rotationX), *(args->list->rotationY), *(args->list->rotationZ));
 	}
 
 	static bool onPlayerEditPlayerObject(EventArgs_onPlayerEditPlayerObject* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerEditPlayerObject", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->object)), *(args->list->response), *(args->list->offsetX), *(args->list->offsetY), *(args->list->offsetZ), *(args->list->rotationX), *(args->list->rotationY), *(args->list->rotationZ));
+		auto object = reinterpret_cast<IPlayerObject*>(*(args->list->object));
+		return Runtime::Instance().DispatchEvents("playerEditPlayerObject", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), findPlayerObjectOwner(object), object->getID(), *(args->list->response), *(args->list->offsetX), *(args->list->offsetY), *(args->list->offsetZ), *(args->list->rotationX), *(args->list->rotationY), *(args->list->rotationZ));
 	}
 
 	static bool onPlayerEditAttachedObject(EventArgs_onPlayerEditAttachedObject* args)
@@ -324,12 +217,14 @@ public:
 
 	static bool onPlayerSelectObject(EventArgs_onPlayerSelectObject* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerSelectObject", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->object)), *(args->list->model), *(args->list->x), *(args->list->y), *(args->list->z));
+		auto object = reinterpret_cast<IObject*>(*(args->list->object));
+		return Runtime::Instance().DispatchEvents("playerSelectObject", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), object->getID(), *(args->list->model), *(args->list->x), *(args->list->y), *(args->list->z));
 	}
 
 	static bool onPlayerSelectPlayerObject(EventArgs_onPlayerSelectPlayerObject* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerSelectPlayerObject", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->object)), *(args->list->model), *(args->list->x), *(args->list->y), *(args->list->z));
+		auto object = reinterpret_cast<IPlayerObject*>(*(args->list->object));
+		return Runtime::Instance().DispatchEvents("playerSelectPlayerObject", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), findPlayerObjectOwner(object), object->getID(), *(args->list->model), *(args->list->x), *(args->list->y), *(args->list->z));
 	}
 
 	static bool onPlayerPickUpPickup(EventArgs_onPlayerPickUpPickup* args)
@@ -349,16 +244,21 @@ public:
 
 	static bool onPlayerClickTextDraw(EventArgs_onPlayerClickTextDraw* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerClickTextDraw", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->textdraw)));
+		auto textdraw = reinterpret_cast<ITextDraw*>(*(args->list->textdraw));
+		return Runtime::Instance().DispatchEvents("playerClickTextDraw", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), textdraw->getID());
 	}
 
 	static bool onPlayerClickPlayerTextDraw(EventArgs_onPlayerClickPlayerTextDraw* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerClickPlayerTextDraw", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->textdraw)));
+		auto textdraw = reinterpret_cast<IPlayerTextDraw*>(*(args->list->textdraw));
+		return Runtime::Instance().DispatchEvents("playerClickPlayerTextDraw", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), textdraw->getID());
 	}
 
 	static bool onPlayerConnect(EventArgs_onPlayerConnect* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerConnect", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)));
 	}
 
@@ -370,52 +270,82 @@ public:
 
 	static bool onPlayerCommandText(EventArgs_onPlayerCommandText* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return false;
+
 		Runtime::Instance().DispatchEvents("playerCommandText", true, OmpNodeEventBadRet::True, uintptr_t(*(args->list->player)), *(args->list->command));
 		return false;
 	}
 
 	static bool onPlayerKeyStateChange(EventArgs_onPlayerKeyStateChange* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerKeyStateChange", false, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), *(args->list->newKeys), *(args->list->oldKeys));
 	}
 
 	static bool onIncomingConnection(EventArgs_onIncomingConnection* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("incomingConnection", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), *(args->list->ipAddress), *(args->list->port));
 	}
 
 	static bool onPlayerDisconnect(EventArgs_onPlayerDisconnect* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerDisconnect", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), *(args->list->reason));
 	}
 
 	static bool onPlayerRequestSpawn(EventArgs_onPlayerRequestSpawn* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerRequestSpawn", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->player)));
 	}
 
 	static bool onPlayerStreamIn(EventArgs_onPlayerStreamIn* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot() || reinterpret_cast<IPlayer*>(*(args->list->forPlayer))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerStreamIn", false, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->forPlayer)));
 	}
 
 	static bool onPlayerStreamOut(EventArgs_onPlayerStreamOut* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot() || reinterpret_cast<IPlayer*>(*(args->list->forPlayer))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerStreamOut", false, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->forPlayer)));
 	}
 
 	static bool onPlayerText(EventArgs_onPlayerText* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerText", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->player)), *(args->list->text));
 	}
 
 	static bool onPlayerShotMissed(EventArgs_onPlayerShotMissed* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerShotMissed", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->player)), *(args->list->weapon), *(args->list->x), *(args->list->y), *(args->list->z));
 	}
 
 	static bool onPlayerShotPlayer(EventArgs_onPlayerShotPlayer* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot() || reinterpret_cast<IPlayer*>(*(args->list->target))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerShotPlayer", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->target)), *(args->list->weapon), *(args->list->x), *(args->list->y), *(args->list->z));
 	}
 
@@ -426,12 +356,16 @@ public:
 
 	static bool onPlayerShotObject(EventArgs_onPlayerShotObject* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerShotObject", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->target)), *(args->list->weapon), *(args->list->x), *(args->list->y), *(args->list->z));
+		// Pass the object ID rather than its pointer; the JS side resolves it
+		// lazily because objectPoolEntryCreate is never dispatched.
+		auto target = reinterpret_cast<IObject*>(*(args->list->target));
+		return Runtime::Instance().DispatchEvents("playerShotObject", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->player)), target->getID(), *(args->list->weapon), *(args->list->x), *(args->list->y), *(args->list->z));
 	}
 
 	static bool onPlayerShotPlayerObject(EventArgs_onPlayerShotPlayerObject* args)
 	{
-		return Runtime::Instance().DispatchEvents("playerShotPlayerObject", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->target)), *(args->list->weapon), *(args->list->x), *(args->list->y), *(args->list->z));
+		auto target = reinterpret_cast<IPlayerObject*>(*(args->list->target));
+		return Runtime::Instance().DispatchEvents("playerShotPlayerObject", true, OmpNodeEventBadRet::False, uintptr_t(*(args->list->player)), findPlayerObjectOwner(target), target->getID(), *(args->list->weapon), *(args->list->x), *(args->list->y), *(args->list->z));
 	}
 
 	/*static bool onPlayerDeath(EventArgs_onPlayerDeath* args)
@@ -441,36 +375,57 @@ public:
 
 	static bool onPlayerTakeDamage(EventArgs_onPlayerTakeDamage* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerTakeDamage", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->from)), *(args->list->amount), *(args->list->weapon), *(args->list->bodypart));
 	}
 
 	static bool onPlayerGiveDamage(EventArgs_onPlayerGiveDamage* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot() || reinterpret_cast<IPlayer*>(*(args->list->to))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerGiveDamage", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->to)), *(args->list->amount), *(args->list->weapon), *(args->list->bodypart));
 	}
 
 	static bool onPlayerInteriorChange(EventArgs_onPlayerInteriorChange* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerInteriorChange", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), *(args->list->newInterior), *(args->list->oldInterior));
 	}
 
 	static bool onPlayerStateChange(EventArgs_onPlayerStateChange* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerStateChange", false, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), *(args->list->newState), *(args->list->oldState));
 	}
 
 	static bool onPlayerClickMap(EventArgs_onPlayerClickMap* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerClickMap", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), *(args->list->x), *(args->list->y), *(args->list->z));
 	}
 
 	static bool onPlayerClickPlayer(EventArgs_onPlayerClickPlayer* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot() || reinterpret_cast<IPlayer*>(*(args->list->clicked))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerClickPlayer", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->clicked)), *(args->list->source));
 	}
 
 	static bool onClientCheckResponse(EventArgs_onClientCheckResponse* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("clientCheckResponse", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), *(args->list->actionType), *(args->list->address), *(args->list->result));
 	}
 
@@ -481,12 +436,18 @@ public:
 
 	static bool onVehicleStreamIn(EventArgs_onVehicleStreamIn* args)
 	{
-		return Runtime::Instance().DispatchEvents("vehicleStreamIn", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->vehicle)), uintptr_t(*(args->list->player)));
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
+		return Runtime::Instance().DispatchEvents("vehicleStreamIn", false, OmpNodeEventBadRet::None, uintptr_t(*(args->list->vehicle)), uintptr_t(*(args->list->player)));
 	}
 
 	static bool onVehicleStreamOut(EventArgs_onVehicleStreamOut* args)
 	{
-		return Runtime::Instance().DispatchEvents("vehicleStreamOut", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->vehicle)), uintptr_t(*(args->list->player)));
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
+		return Runtime::Instance().DispatchEvents("vehicleStreamOut", false, OmpNodeEventBadRet::None, uintptr_t(*(args->list->vehicle)), uintptr_t(*(args->list->player)));
 	}
 
 	static bool onVehicleDeath(EventArgs_onVehicleDeath* args)
@@ -496,11 +457,17 @@ public:
 
 	static bool onPlayerEnterVehicle(EventArgs_onPlayerEnterVehicle* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerEnterVehicle", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->vehicle)), *(args->list->passenger));
 	}
 
 	static bool onPlayerExitVehicle(EventArgs_onPlayerExitVehicle* args)
 	{
+		if (reinterpret_cast<IPlayer*>(*(args->list->player))->isBot())
+			return true;
+
 		return Runtime::Instance().DispatchEvents("playerExitVehicle", true, OmpNodeEventBadRet::None, uintptr_t(*(args->list->player)), uintptr_t(*(args->list->vehicle)));
 	}
 

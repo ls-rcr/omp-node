@@ -12,6 +12,41 @@ const EventEmitter = require('events');
 const inspector = require("inspector");
 const hitchLogConfig = __internal_hitchLogConfig ?? {};
 
+// Route Node diagnostics through the open.mp logger. Embedded Node stdout and
+// stderr are not guaranteed to be visible in the server console.
+__internal_omp.log = (...args) => {
+  __internal_ompLogBridge(util.format(...args));
+}
+
+function formatError(error) {
+  if (error && error.stack) {
+    return `${error.stack}`;
+  }
+  if (error && error.message) {
+    return `${error.message}`;
+  }
+  return util.format(error);
+}
+
+function reportRuntimeIssue(level, error, context = "") {
+  const contextSuffix = context ? ` ${context}` : "";
+  __internal_omp.log(
+    `[omp-node][${level}] resource=${__internal_resource.name}${contextSuffix}\n${formatError(error)}`
+  );
+}
+
+console.warn = (...args) => {
+  __internal_omp.log(
+    `[omp-node][warning] resource=${__internal_resource.name} ${util.format(...args)}`
+  );
+}
+
+console.error = (...args) => {
+  __internal_omp.log(
+    `[omp-node][error] resource=${__internal_resource.name} ${util.format(...args)}`
+  );
+}
+
 function shouldIgnoreSlowJsEvent(name) {
   return name.endsWith("PoolEntryCreate") || name.endsWith("PoolEntryDestroy");
 }
@@ -43,7 +78,11 @@ async function __internal_globalEventHandler(name, badRet, ...args)
           try {
             result = await listenerResult;
           } catch (promiseError) {
-            // console.error("DEBUG: Promise rejected with:", promiseError);
+            reportRuntimeIssue(
+              "listener-rejection",
+              promiseError,
+              `event=${name} listener=${listener.name || "<anonymous>"} listener_index=${i}`
+            );
             result = true;
           }
         } else {
@@ -83,8 +122,7 @@ async function __internal_globalEventHandler(name, badRet, ...args)
       }
     }
   } catch (e) {
-    console.error("Global error in event handler:", e);
-    console.error("Global error stack:", e.stack);
+    reportRuntimeIssue("listener-error", e, `event=${name}`);
   }
 
   const totalDuration = Date.now() - eventStart;
@@ -99,11 +137,6 @@ async function __internal_globalEventHandler(name, badRet, ...args)
   }
 
   return result;
-}
-
-// Set native logger function
-__internal_omp.log = (...args) => {
-  __internal_ompLogBridge(util.format(...args));
 }
 
 function addListener(name, callback) {
@@ -124,6 +157,267 @@ function removeAllListeners(name, callback) {
   }
 }
 
+async function dispatchTypedEvent(name, badRet, ...args) {
+  let result = true;
+  const listeners = __internal_omp.eventEmitter.listeners(name);
+  for (const listener of listeners) {
+    result = await listener(...args);
+    if ((badRet === 1 && !result) || (badRet === 2 && result)) {
+      return result;
+    }
+  }
+  return result;
+}
+
+function patchIncorrectEventCasts() {
+  const rawEmitter = __internal_omp.eventEmitter_raw;
+  const createObject = rawEmitter.listeners("objectPoolEntryCreate")[0];
+  const createPlayerObject = rawEmitter.listeners("playerObjectPoolEntryCreate")[0];
+  const createTextDraw = rawEmitter.listeners("textdrawPoolEntryCreate")[0];
+  const createPlayerTextDraw = rawEmitter.listeners("playerTextDrawPoolEntryCreate")[0];
+
+  function ensurePlayerEntityPool(collection, owner) {
+    const ownerId = owner.getID();
+    let pool = collection.at(ownerId);
+    if (pool) {
+      return pool;
+    }
+
+    const entries = new Map();
+    const entityPtrs = new Map();
+    pool = {
+      player: owner,
+      at(id) {
+        const pointer = entityPtrs.get(id);
+        return pointer === undefined ? undefined : entries.get(pointer);
+      },
+      get(pointer) {
+        return entries.get(pointer);
+      },
+      all() {
+        return Array.from(entries.values());
+      },
+      forEach(callback) {
+        entries.forEach((entity, pointer) => callback(entity, pointer));
+      },
+      add_INTERNAL_UNSAFE(entity) {
+        if (entity) {
+          entityPtrs.set(entity.getID(), entity.getPtr());
+          entries.set(entity.getPtr(), entity);
+        }
+      },
+      remove_INTERNAL_UNSAFE(entity) {
+        if (entity) {
+          entityPtrs.delete(entity.getID());
+          entries.delete(entity.getPtr());
+        }
+      },
+      entries_INTERNAL_UNSAFE() {
+        return entries;
+      },
+      ids_INTERNAL_UNSAFE() {
+        return entityPtrs;
+      }
+    };
+    collection.entries_INTERNAL_UNSAFE().set(ownerId, pool);
+    return pool;
+  }
+
+  async function resolveObject(objectId) {
+    if (!createObject) {
+      return;
+    }
+    await createObject(0, objectId);
+    return __omp.objects.at(objectId);
+  }
+
+  async function resolvePlayerObject(ownerId, targetId) {
+    const owner = __omp.players.at(ownerId);
+    if (!owner || !createPlayerObject) {
+      return;
+    }
+
+    const objectPool = ensurePlayerEntityPool(__omp.playerObjects, owner);
+    const playerPool = __omp.players;
+    __omp.players = new Proxy(
+      (id) => playerPool.at(id),
+      {
+        get: (_target, property) => {
+          const value = playerPool[property];
+          return typeof value === "function" ? value.bind(playerPool) : value;
+        }
+      }
+    );
+
+    let createResult;
+    try {
+      createResult = createPlayerObject(0, ownerId, targetId);
+    } finally {
+      __omp.players = playerPool;
+    }
+    await createResult;
+    return objectPool.at(targetId);
+  }
+
+  async function invokePlayerEntityCreate(createListener, ownerId, entityId) {
+    const playerPool = __omp.players;
+    __omp.players = new Proxy(
+      (id) => playerPool.at(id),
+      {
+        get: (_target, property) => {
+          const value = playerPool[property];
+          return typeof value === "function" ? value.bind(playerPool) : value;
+        }
+      }
+    );
+
+    let createResult;
+    try {
+      createResult = createListener(0, ownerId, entityId);
+    } finally {
+      __omp.players = playerPool;
+    }
+    await createResult;
+  }
+
+  rawEmitter.removeAllListeners("playerClickTextDraw");
+  rawEmitter.on("playerClickTextDraw", async (badRet, playerPtr, textdrawId) => {
+    const player = __omp.players.get(playerPtr);
+    if (!player || !createTextDraw) {
+      throw new Error(`Unable to resolve playerClickTextDraw: player=${playerPtr} textdraw_id=${textdrawId}`);
+    }
+    await createTextDraw(0, textdrawId);
+    const textdraw = __omp.textdraws.at(textdrawId);
+    if (!textdraw) {
+      throw new Error(`Unable to resolve playerClickTextDraw: player=${playerPtr} textdraw_id=${textdrawId}`);
+    }
+    return dispatchTypedEvent("playerClickTextDraw", badRet, player, textdraw);
+  });
+
+  rawEmitter.removeAllListeners("playerClickPlayerTextDraw");
+  rawEmitter.on("playerClickPlayerTextDraw", async (badRet, playerPtr, textdrawId) => {
+    const player = __omp.players.get(playerPtr);
+    if (!player || !createPlayerTextDraw) {
+      throw new Error(`Unable to resolve playerClickPlayerTextDraw: player=${playerPtr} textdraw_id=${textdrawId}`);
+    }
+
+    const textdrawPool = ensurePlayerEntityPool(__omp.playerTextDraws, player);
+    await invokePlayerEntityCreate(createPlayerTextDraw, player.getID(), textdrawId);
+    const textdraw = textdrawPool.at(textdrawId);
+    if (!textdraw) {
+      throw new Error(`Unable to resolve playerClickPlayerTextDraw: player=${playerPtr} textdraw_id=${textdrawId}`);
+    }
+    return dispatchTypedEvent("playerClickPlayerTextDraw", badRet, player, textdraw);
+  });
+
+  rawEmitter.removeAllListeners("objectMove");
+  rawEmitter.on("objectMove", async (badRet, objectId) => {
+    const object = await resolveObject(objectId);
+    if (!object) {
+      throw new Error(`Unable to resolve objectMove: object_id=${objectId}`);
+    }
+    return dispatchTypedEvent("objectMove", badRet, object);
+  });
+
+  rawEmitter.removeAllListeners("playerObjectMove");
+  rawEmitter.on("playerObjectMove", async (badRet, playerPtr, ownerId, objectId) => {
+    const player = __omp.players.get(playerPtr);
+    const object = await resolvePlayerObject(ownerId, objectId);
+    if (!player || !object) {
+      throw new Error(`Unable to resolve playerObjectMove: player=${playerPtr} owner_id=${ownerId} object_id=${objectId}`);
+    }
+    return dispatchTypedEvent("playerObjectMove", badRet, player, object);
+  });
+
+  rawEmitter.removeAllListeners("playerEditObject");
+  rawEmitter.on("playerEditObject", async (badRet, playerPtr, objectId, ...args) => {
+    const player = __omp.players.get(playerPtr);
+    const object = await resolveObject(objectId);
+    if (!player || !object) {
+      throw new Error(`Unable to resolve playerEditObject: player=${playerPtr} object_id=${objectId}`);
+    }
+    return dispatchTypedEvent("playerEditObject", badRet, player, object, ...args);
+  });
+
+  rawEmitter.removeAllListeners("playerEditPlayerObject");
+  rawEmitter.on("playerEditPlayerObject", async (badRet, playerPtr, ownerId, objectId, ...args) => {
+    const player = __omp.players.get(playerPtr);
+    const object = await resolvePlayerObject(ownerId, objectId);
+    if (!player || !object) {
+      throw new Error(`Unable to resolve playerEditPlayerObject: player=${playerPtr} owner_id=${ownerId} object_id=${objectId}`);
+    }
+    return dispatchTypedEvent("playerEditPlayerObject", badRet, player, object, ...args);
+  });
+
+  rawEmitter.removeAllListeners("playerSelectObject");
+  rawEmitter.on("playerSelectObject", async (badRet, playerPtr, objectId, ...args) => {
+    const player = __omp.players.get(playerPtr);
+    const object = await resolveObject(objectId);
+    if (!player || !object) {
+      throw new Error(`Unable to resolve playerSelectObject: player=${playerPtr} object_id=${objectId}`);
+    }
+    return dispatchTypedEvent("playerSelectObject", badRet, player, object, ...args);
+  });
+
+  rawEmitter.removeAllListeners("playerSelectPlayerObject");
+  rawEmitter.on("playerSelectPlayerObject", async (badRet, playerPtr, ownerId, objectId, ...args) => {
+    const player = __omp.players.get(playerPtr);
+    const object = await resolvePlayerObject(ownerId, objectId);
+    if (!player || !object) {
+      throw new Error(`Unable to resolve playerSelectPlayerObject: player=${playerPtr} owner_id=${ownerId} object_id=${objectId}`);
+    }
+    return dispatchTypedEvent("playerSelectPlayerObject", badRet, player, object, ...args);
+  });
+
+  rawEmitter.removeAllListeners("playerPickUpPickup");
+  rawEmitter.on("playerPickUpPickup", async (badRet, playerPtr, pickupPtr) => {
+    const player = __omp.players.get(playerPtr);
+    const pickup = __omp.pickups.get(pickupPtr);
+    if (!player || !pickup) {
+      throw new Error(`Unable to resolve playerPickUpPickup: player=${playerPtr} pickup=${pickupPtr}`);
+    }
+    return dispatchTypedEvent("playerPickUpPickup", badRet, player, pickup);
+  });
+
+  rawEmitter.removeAllListeners("playerShotVehicle");
+  rawEmitter.on("playerShotVehicle", async (badRet, playerPtr, vehiclePtr, ...args) => {
+    const player = __omp.players.get(playerPtr);
+    const vehicle = __omp.vehicles.get(vehiclePtr);
+    if (!player || !vehicle) {
+      throw new Error(`Unable to resolve playerShotVehicle: player=${playerPtr} vehicle=${vehiclePtr}`);
+    }
+    return dispatchTypedEvent("playerShotVehicle", badRet, player, vehicle, ...args);
+  });
+
+  rawEmitter.removeAllListeners("playerShotObject");
+  rawEmitter.on("playerShotObject", async (badRet, playerPtr, objectId, ...args) => {
+    const player = __omp.players.get(playerPtr);
+    const object = await resolveObject(objectId);
+    if (!player || !object) {
+      throw new Error(`Unable to resolve playerShotObject: player=${playerPtr} object_id=${objectId}`);
+    }
+    return dispatchTypedEvent("playerShotObject", badRet, player, object, ...args);
+  });
+
+  rawEmitter.removeAllListeners("playerShotPlayerObject");
+  rawEmitter.on("playerShotPlayerObject", async (badRet, playerPtr, ownerId, targetId, ...args) => {
+    const player = __omp.players.get(playerPtr);
+    const target = await resolvePlayerObject(ownerId, targetId);
+    if (!player || !target) {
+      throw new Error(`Unable to resolve playerShotPlayerObject: player=${playerPtr} owner_id=${ownerId} target_id=${targetId}`);
+    }
+    return dispatchTypedEvent("playerShotPlayerObject", badRet, player, target, ...args);
+  });
+}
+
+const setOmpNodeLibraryFunction = __internal_setOmpNodeLibraryFunction;
+__internal_setOmpNodeLibraryFunction = (initializer) => {
+  setOmpNodeLibraryFunction(async (...args) => {
+    await initializer(...args);
+    patchIncorrectEventCasts();
+  });
+}
+
 __omp = {
   ...__omp,
   resource: __internal_resource,
@@ -138,7 +432,15 @@ __omp = {
   const resource = __internal_resource;
 
   process.on("uncaughtException", (err) => {
-    console.log(`Uncaught exception: ${err.stack ? `${err.stack}` : `${err.message}`}`);
+    reportRuntimeIssue("uncaught-exception", err);
+  });
+
+  process.on("unhandledRejection", (reason) => {
+    reportRuntimeIssue("unhandled-rejection", reason);
+  });
+
+  process.on("warning", (warning) => {
+    reportRuntimeIssue("warning", warning);
   });
 
   // Allows users to use "localhost" address instead of 127.0.0.1 for tcp connections (e.g. database)
@@ -161,7 +463,7 @@ __omp = {
     await esmLoader.import(url.pathToFileURL(_path).toString(), "", {});
 
   } catch (e) {
-    console.error(e);
+    reportRuntimeIssue("resource-start-error", e);
     startError = true;
   }
 
