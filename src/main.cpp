@@ -4,6 +4,7 @@
 #include "runtime.hpp"
 #include "./api/Impl.hpp"
 #include "./api/Pools.hpp"
+#include "./api/Scripting/APIs.hpp"
 #include <Server/Components/Pawn/Impl/pawn_impl.hpp>
 
 static cell AMX_NATIVE_CALL native_Node_FireEvent(AMX* amx, const cell* params)
@@ -154,9 +155,13 @@ class OmpNodeComponent final : public IOmpNodeComponent, public CoreEventHandler
     {
         script.Register("Node_FireEvent", native_Node_FireEvent);
         script.Register("Node_DispatchEvent", native_Node_DispatchEvent);
+        ClearScriptingPublicCache();
     }
 
-    void onAmxUnload(IPawnScript& script) override {}
+    void onAmxUnload(IPawnScript& script) override
+    {
+        ClearScriptingPublicCache();
+    }
 
 	void onInit(IComponentList* components) override
 	{
