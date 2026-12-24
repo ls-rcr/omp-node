@@ -398,6 +398,19 @@ bool Resource::WaitForPromise(
 	int loopCount = 0;
 	const int maxLoops = 50000;
 
+	if (promise->State() == v8::Promise::PromiseState::kPending)
+	{
+		// The microtask queue can't drain while one of its own tasks is running,
+		// so waiting here would only block the server until maxLoops.
+		if (v8::MicrotasksScope::IsRunningMicrotasks(isolate))
+		{
+			return true;
+		}
+
+		// Usually enough to settle the promise without running the event loop.
+		isolate->PerformMicrotaskCheckpoint();
+	}
+
 	while (true)
 	{
 		v8::Promise::PromiseState state = promise->State();
